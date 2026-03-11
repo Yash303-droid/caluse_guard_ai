@@ -1,0 +1,649 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
+
+// --- Models ---
+
+class DocumentAnalysis {
+  final String summary;
+  final List<HiddenTrick> hiddenTricks;
+  final List<KeyClause> keyClauses;
+  final List<String> recommendations;
+
+  DocumentAnalysis({
+    required this.summary,
+    required this.hiddenTricks,
+    required this.keyClauses,
+    required this.recommendations,
+  });
+
+  factory DocumentAnalysis.fromJson(Map<String, dynamic> json) {
+    return DocumentAnalysis(
+      summary: json['summary'] ?? 'No summary available.',
+      hiddenTricks: (json['hiddenTricks'] as List<dynamic>?)
+              ?.map((e) => HiddenTrick.fromJson(e))
+              .toList() ??
+          [],
+      keyClauses: (json['keyClauses'] as List<dynamic>?)
+              ?.map((e) => KeyClause.fromJson(e))
+              .toList() ??
+          [],
+      recommendations: (json['recommendations'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
+    );
+  }
+}
+
+class HiddenTrick {
+  final String title;
+  final String description;
+  final String severity;
+
+  HiddenTrick(
+      {required this.title, required this.description, required this.severity});
+
+  factory HiddenTrick.fromJson(Map<String, dynamic> json) {
+    return HiddenTrick(
+      title: json['title'] ?? 'Unknown Risk',
+      description: json['description'] ?? '',
+      severity: json['severity'] ?? 'low',
+    );
+  }
+}
+
+class KeyClause {
+  final String title;
+  final String content;
+
+  KeyClause({required this.title, required this.content});
+
+  factory KeyClause.fromJson(Map<String, dynamic> json) {
+    return KeyClause(
+      title: json['title'] ?? 'Clause',
+      content: json['content'] ?? '',
+    );
+  }
+}
+
+// --- Main ---
+
+void main() {
+  runApp(const LegalGuardApp());
+}
+
+class LegalGuardApp extends StatelessWidget {
+  const LegalGuardApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const emeraldPrimary = Color(0xFF059669);
+    const stoneBackground = Color(0xFFF5F5F4);
+
+    return MaterialApp(
+      title: 'Legal Guard AI',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: emeraldPrimary,
+          background: stoneBackground,
+          surface: Colors.white,
+        ),
+        scaffoldBackgroundColor: stoneBackground,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: stoneBackground,
+          elevation: 0,
+          centerTitle: true,
+          titleTextStyle: TextStyle(
+            color: Colors.black87,
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+            letterSpacing: -0.5,
+          ),
+          iconTheme: IconThemeData(color: Colors.black87),
+        ),
+        cardTheme: CardThemeData(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: Colors.grey.shade200),
+          ),
+          color: Colors.white,
+        ),
+        textTheme: const TextTheme(
+          headlineMedium: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: Colors.black87,
+            letterSpacing: -0.5,
+          ),
+          titleLarge: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: Colors.black87,
+            letterSpacing: -0.5,
+          ),
+        ),
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  bool _isLoading = false;
+  Uint8List? _documentBytes;
+  String? _mimeType;
+  String? _fileName;
+  String? _error;
+  
+  final String _apiKey = 'AIzaSyC06h6LqE-xQ8BLB_IOx0cW9kmYlE5KuVY'; 
+  late final GenerativeModel _model;
+
+  @override
+  void initState() {
+    super.initState();
+    _model = GenerativeModel(
+      model: 'gemini-2.5-flash',
+      apiKey: _apiKey,
+      systemInstruction: Content.system(
+          "Analyze this legal document image or PDF as a consumer protection expert. Your goal is to find 'hidden tricks', unfair clauses, or predatory details the user might miss.\nFocus Areas:\nAutomatic Renewals: Difficult cancellation policies or 'gotcha' windows.\nHidden Fees: Unexpected costs, penalties, or price increase clauses.\nRights & Liability: Liability waivers, class-action bans, or signing away intellectual property.\nJurisdiction: Unusual arbitration requirements or far-away legal venues.\nVague Language: Phrases like 'at our sole discretion' that could be exploited.\nOutput Format (Strict JSON):\n{\n'summary': 'A 2-3 sentence overview of the document type and main purpose.',\n'hiddenTricks': [\n{ 'title': 'Short Name', 'description': 'Why this is a risk', 'severity': 'high/medium/low' }\n],\n'keyClauses': [\n{ 'title': 'Clause Name', 'content': 'What this actually means for the user in simple terms' }\n],\n'recommendations': ['Specific actionable step 1', 'Specific actionable step 2']\n}"),
+    );
+  }
+
+  Future<void> _pickImage() async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final XFile? image = await picker.pickImage(source: ImageSource.camera);
+      if (image != null) {
+        final bytes = await image.readAsBytes();
+        setState(() {
+          _documentBytes = bytes;
+          _mimeType = 'image/jpeg';
+          _fileName = 'Photo Document';
+          _error = null;
+        });
+      }
+    } catch (e) {
+      setState(() => _error = "Camera error: $e");
+    }
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      FilePickerResult? result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
+        withData: true,
+      );
+
+      if (result != null && result.files.single.bytes != null) {
+        final file = result.files.single;
+        String mime = 'application/octet-stream';
+        if (file.extension == 'pdf') mime = 'application/pdf';
+        if (['jpg', 'jpeg'].contains(file.extension)) mime = 'image/jpeg';
+        if (file.extension == 'png') mime = 'image/png';
+
+        setState(() {
+          _documentBytes = file.bytes;
+          _mimeType = mime;
+          _fileName = file.name;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      setState(() => _error = "File picker error: $e");
+    }
+  }
+
+  Future<void> _analyzeDocument() async {
+    if (_documentBytes == null || _mimeType == null) return;
+
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+
+    try {
+      final content = [Content.data(_mimeType!, _documentBytes!)];
+      final response = await _model.generateContent(content);
+
+      if (response.text == null) throw Exception("Empty response");
+
+      // Clean JSON
+      String cleanText = response.text!.replaceAll('```json', '').replaceAll('```', '').trim();
+      final startIndex = cleanText.indexOf('{');
+      final endIndex = cleanText.lastIndexOf('}');
+      if (startIndex != -1 && endIndex != -1) {
+        cleanText = cleanText.substring(startIndex, endIndex + 1);
+      }
+
+      final jsonMap = jsonDecode(cleanText);
+      final analysis = DocumentAnalysis.fromJson(jsonMap);
+
+      if (mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => ResultsScreen(analysis: analysis, apiKey: _apiKey),
+          ),
+        );
+      }
+    } catch (e) {
+      setState(() => _error = "Analysis failed: ${e.toString()}");
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.balance, color: Color(0xFF059669)),
+            const SizedBox(width: 8),
+            const Text('Legal Guard AI'),
+          ],
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Identify hidden risks in contracts instantly.',
+              style: TextStyle(fontSize: 16, color: Colors.black54),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 32),
+            Row(
+              children: [
+                Expanded(
+                  child: _ActionCard(
+                    icon: Icons.camera_alt_rounded,
+                    label: 'Take Photo',
+                    onTap: _pickImage,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: _ActionCard(
+                    icon: Icons.upload_file_rounded,
+                    label: 'Upload',
+                    onTap: _pickFile,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 32),
+            if (_error != null)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+              ),
+            Expanded(
+              child: _documentBytes != null
+                  ? _buildPreview()
+                  : const Center(
+                      child: Icon(Icons.description_outlined, size: 64, color: Colors.black12),
+                    ),
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: _isLoading || _documentBytes == null ? null : _analyzeDocument,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF059669),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                elevation: 4,
+              ),
+              child: _isLoading
+                  ? const SizedBox(
+                      height: 24,
+                      width: 24,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Text('Analyze Document', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreview() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade300),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 4)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_mimeType == 'application/pdf')
+             Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.picture_as_pdf, size: 64, color: Colors.red),
+                const SizedBox(height: 8),
+                Text(_fileName ?? 'PDF Document', style: const TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            )
+          else
+            Image.memory(_documentBytes!, fit: BoxFit.cover),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: IconButton(
+              icon: const Icon(Icons.close, color: Colors.black54),
+              onPressed: () {
+                setState(() {
+                  _documentBytes = null;
+                  _fileName = null;
+                  _mimeType = null;
+                });
+              },
+              style: IconButton.styleFrom(backgroundColor: Colors.white),
+            ),
+          )
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionCard extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _ActionCard({required this.icon, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          height: 120,
+          decoration: BoxDecoration(
+            border: Border.all(color: Colors.grey.shade200),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 32, color: const Color(0xFF059669)),
+              const SizedBox(height: 12),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ResultsScreen extends StatelessWidget {
+  final DocumentAnalysis analysis;
+  final String apiKey;
+
+  const ResultsScreen({super.key, required this.analysis, required this.apiKey});
+
+  Color _getRiskColor(String severity) {
+    switch (severity.toLowerCase()) {
+      case 'high': return Colors.redAccent;
+      case 'medium': return Colors.amber.shade800;
+      default: return Colors.blueGrey;
+    }
+  }
+
+  Future<void> _draftEmail(BuildContext context, String clauseText, String explanation) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      final model = GenerativeModel(
+        model: 'gemini-2.5-flash',
+        apiKey: apiKey,
+      );
+
+      final prompt =
+          "You are a polite but firm consumer protection lawyer. Write a short, professional, 3-sentence email to a landlord/company asking to negotiate and amend the following clause: '$clauseText'. The issue with the clause is: '$explanation'. Keep the tone collaborative, not aggressive. Do not include a subject line.";
+
+      final response = await model.generateContent([Content.text(prompt)]);
+
+      if (context.mounted) {
+        Navigator.pop(context); // Close loading
+        if (response.text != null) {
+          _showEmailResult(context, response.text!);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to generate email draft.')));
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        Navigator.pop(context); // Close loading
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    }
+  }
+
+  void _showEmailResult(BuildContext context, String text) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Negotiation Draft'),
+        content: SingleChildScrollView(child: Text(text)),
+        actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.copy),
+            label: const Text('Copy to Clipboard'),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to clipboard')));
+            },
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Analysis Results')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _buildSummarySection(context),
+          const SizedBox(height: 24),
+          Text('Hidden Tricks', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 16),
+          ...analysis.hiddenTricks.map((trick) => _buildRiskCard(context, trick)),
+          const SizedBox(height: 24),
+          _buildActionPlan(context),
+          const SizedBox(height: 24),
+          Text('Key Clauses', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 16),
+          ...analysis.keyClauses.map((clause) => _buildClauseCard(context, clause)),
+          const SizedBox(height: 32),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummarySection(BuildContext context) {
+    return Card(
+      color: const Color(0xFF059669).withOpacity(0.1),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.summarize, color: Color(0xFF059669)),
+                const SizedBox(width: 8),
+                Text('Document Summary', style: Theme.of(context).textTheme.titleLarge?.copyWith(color: const Color(0xFF059669))),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(analysis.summary, style: const TextStyle(fontSize: 16, height: 1.5)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRiskCard(BuildContext context, HiddenTrick trick) {
+    final color = _getRiskColor(trick.severity);
+    final isHighRisk = trick.severity.toLowerCase() == 'high';
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        children: [
+          ListTile(
+            contentPadding: const EdgeInsets.all(16),
+            leading: CircleAvatar(
+              backgroundColor: color.withOpacity(0.1),
+              child: Icon(Icons.warning_amber_rounded, color: color),
+            ),
+            title: Text(trick.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(trick.description),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: color.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      trick.severity.toUpperCase(),
+                      style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isHighRisk)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => _draftEmail(context, trick.title, trick.description),
+                  icon: const Icon(Icons.email),
+                  label: const Text('Draft Negotiation Email'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: color.withOpacity(0.1),
+                    foregroundColor: color,
+                    elevation: 0,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClauseCard(BuildContext context, KeyClause clause) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ExpansionTile(
+        title: Text(clause.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Text(clause.content, style: const TextStyle(color: Colors.black87)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionPlan(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF1C1917), // Dark Stone
+        borderRadius: BorderRadius.circular(16),
+      ),
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Action Plan', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+              IconButton(
+                onPressed: () => Share.share("Action Plan:\n\n${analysis.recommendations.map((r) => "- $r").join("\n")}"),
+                icon: const Icon(Icons.share, color: Colors.white),
+                tooltip: 'Share',
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ...analysis.recommendations.map((rec) => Padding(
+            padding: const EdgeInsets.only(bottom: 12.0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.check_circle, color: Color(0xFF059669), size: 20),
+                const SizedBox(width: 12),
+                Expanded(child: Text(rec, style: const TextStyle(color: Colors.white70))),
+              ],
+            ),
+          )),
+        ],
+      ),
+    );
+  }
+}
