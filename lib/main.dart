@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -76,7 +78,14 @@ class KeyClause {
 
 // --- Main ---
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Load the environment variables from the .env file
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (e) {
+    debugPrint("Error loading .env file: $e");
+  }
   runApp(const LegalGuardApp());
 }
 
@@ -151,7 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _fileName;
   String? _error;
   
-  final String _apiKey = 'AIzaSyC06h6LqE-xQ8BLB_IOx0cW9kmYlE5KuVY'; 
+  final String _apiKey = dotenv.env['GEMINI_API_KEY'] ?? ''; 
   late final GenerativeModel _model;
 
   @override
@@ -262,6 +271,15 @@ class _HomeScreenState extends State<HomeScreen> {
             const Text('Legal Guard AI'),
           ],
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.info_outline),
+            tooltip: 'About',
+            onPressed: () {
+              Navigator.push(context, MaterialPageRoute(builder: (context) => const AboutPage()));
+            },
+          ),
+        ],
       ),
       body: Padding(
         padding: const EdgeInsets.all(24.0),
@@ -304,11 +322,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
               ),
             Expanded(
-              child: _documentBytes != null
-                  ? _buildPreview()
-                  : const Center(
-                      child: Icon(Icons.description_outlined, size: 64, color: Colors.black12),
-                    ),
+              child: _isLoading
+                  ? const HoverLensAnimation()
+                  : _documentBytes != null
+                      ? _buildPreview()
+                      : const Center(
+                          child: Icon(Icons.description_outlined, size: 64, color: Colors.black12),
+                        ),
             ),
             const SizedBox(height: 24),
             ElevatedButton(
@@ -320,13 +340,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 elevation: 4,
               ),
-              child: _isLoading
-                  ? const SizedBox(
-                      height: 24,
-                      width: 24,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                    )
-                  : const Text('Analyze Document', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              child: const Text('Analyze Document', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -380,6 +394,150 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+class AboutPage extends StatelessWidget {
+  const AboutPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final primaryColor = Theme.of(context).colorScheme.primary;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('About ClauseGuard'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24.0),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(Icons.shield_outlined, size: 64, color: primaryColor),
+                const SizedBox(height: 16),
+                const Text(
+                  'ClauseGuard AI',
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const Text(
+                  'Version 1.0.0',
+                  style: TextStyle(fontSize: 16, color: Colors.black54),
+                ),
+                const SizedBox(height: 24),
+                const Divider(),
+                const SizedBox(height: 24),
+                Text(
+                  'Core Features',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+                const SizedBox(height: 20),
+                const _FeatureCard(
+                  icon: Icons.document_scanner_outlined,
+                  title: 'Smart Document Scanning',
+                  subtitle: 'Powered by Gemini AI to instantly read and translate complex legal jargon into plain English.',
+                  delay: 100,
+                ),
+                const _FeatureCard(
+                  icon: Icons.speed_outlined,
+                  title: 'Dynamic Risk Scoring',
+                  subtitle: 'Automatically calculates a safety score out of 100 based on the severity of hidden clauses.',
+                  delay: 300,
+                ),
+                const _FeatureCard(
+                  icon: Icons.mark_email_read_outlined,
+                  title: 'The Auto-Negotiator',
+                  subtitle: 'Generates polite, professional emails to push back against predatory terms with one tap.',
+                  delay: 500,
+                ),
+                const SizedBox(height: 48),
+                const Text(
+                  'Built by Yash with Gemini',
+                  style: TextStyle(color: Colors.grey, fontSize: 14),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeatureCard extends StatefulWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final int delay;
+
+  const _FeatureCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.delay,
+  });
+
+  @override
+  State<_FeatureCard> createState() => _FeatureCardState();
+}
+
+class _FeatureCardState extends State<_FeatureCard> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _opacity;
+  late Animation<Offset> _offset;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
+
+    _opacity = Tween<double>(begin: 0.0, end: 1.0)
+        .animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+    _offset = Tween<Offset>(begin: const Offset(0, 0.5), end: Offset.zero)
+        .animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+
+    Future.delayed(Duration(milliseconds: widget.delay), () {
+      if (mounted) _controller.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _offset,
+        child: Card(
+          margin: const EdgeInsets.only(bottom: 16),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            leading: CircleAvatar(
+              radius: 24,
+              backgroundColor: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+              child: Icon(widget.icon, color: Theme.of(context).colorScheme.primary, size: 28),
+            ),
+            title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4.0),
+              child: Text(widget.subtitle),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ActionCard extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -411,6 +569,96 @@ class _ActionCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class HoverLensAnimation extends StatefulWidget {
+  const HoverLensAnimation({super.key});
+
+  @override
+  State<HoverLensAnimation> createState() => _HoverLensAnimationState();
+}
+
+class _HoverLensAnimationState extends State<HoverLensAnimation>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..repeat();
+
+    _animation = Tween<double>(begin: 0.0, end: 2 * math.pi).animate(_controller);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Center(
+          child: SizedBox(
+            width: 200,
+            height: 200,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  Icons.article_outlined,
+                  size: 100,
+                  color: Colors.grey.shade300,
+                ),
+                AnimatedBuilder(
+                  animation: _animation,
+                  builder: (context, child) {
+                    final x = math.cos(_animation.value) * 60;
+                    final y = math.sin(_animation.value) * 40;
+
+                    return Transform.translate(
+                      offset: Offset(x, y),
+                      child: Container(
+                        width: 65,
+                        height: 65,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.deepPurple, width: 3),
+                          color: Colors.deepPurple.withOpacity(0.15),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.deepPurple.withOpacity(0.3),
+                              blurRadius: 10,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.search, size: 30, color: Colors.deepPurple),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        const Text(
+          "Gemini AI is analyzing...",
+          style: TextStyle(color: Colors.deepPurple, fontWeight: FontWeight.bold),
+        ),
+      ],
     );
   }
 }
@@ -487,6 +735,77 @@ class ResultsScreen extends StatelessWidget {
     );
   }
 
+  int _calculateRiskScore() {
+    int score = 100;
+    for (var trick in analysis.hiddenTricks) {
+      if (trick.severity.toLowerCase() == 'high') {
+        score -= 20;
+      } else if (trick.severity.toLowerCase() == 'medium') {
+        score -= 5;
+      }
+    }
+    return score.clamp(0, 100);
+  }
+
+  Color _getScoreColor(int score) {
+    if (score >= 80) return Colors.green;
+    if (score >= 50) return Colors.orange;
+    return Colors.red;
+  }
+
+  Widget _buildScoreDashboard(BuildContext context) {
+    final score = _calculateRiskScore();
+    final color = _getScoreColor(score);
+    final highRisks = analysis.hiddenTricks.where((t) => t.severity.toLowerCase() == 'high').length;
+    final mediumRisks = analysis.hiddenTricks.where((t) => t.severity.toLowerCase() == 'medium').length;
+    final safeClauses = analysis.keyClauses.length;
+
+    return Card(
+      elevation: 4,
+      margin: const EdgeInsets.only(bottom: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(20.0),
+        child: Row(
+          children: [
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 80,
+                  height: 80,
+                  child: CircularProgressIndicator(
+                    value: score / 100,
+                    strokeWidth: 8,
+                    backgroundColor: Colors.grey.shade200,
+                    valueColor: AlwaysStoppedAnimation<Color>(color),
+                  ),
+                ),
+                Text(
+                  score.toString(),
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: color),
+                ),
+              ],
+            ),
+            const SizedBox(width: 24),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text("Contract Safety Score", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Row(children: [Icon(Icons.circle, size: 10, color: Colors.redAccent), SizedBox(width: 8), Text("$highRisks High Risk Clauses")]),
+                  Row(children: [Icon(Icons.circle, size: 10, color: Colors.amber.shade800), SizedBox(width: 8), Text("$mediumRisks Medium Risk Clauses")]),
+                  Row(children: [Icon(Icons.circle, size: 10, color: Colors.green), SizedBox(width: 8), Text("$safeClauses Safe Clauses")]),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -494,6 +813,7 @@ class ResultsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          _buildScoreDashboard(context),
           _buildSummarySection(context),
           const SizedBox(height: 24),
           Text('Hidden Tricks', style: Theme.of(context).textTheme.headlineMedium),
