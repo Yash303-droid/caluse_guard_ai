@@ -89,36 +89,45 @@ Future<void> main() async {
   runApp(const LegalGuardApp());
 }
 
-class LegalGuardApp extends StatelessWidget {
+class LegalGuardApp extends StatefulWidget {
   const LegalGuardApp({super.key});
+
+  static _LegalGuardAppState? of(BuildContext context) =>
+      context.findAncestorStateOfType<_LegalGuardAppState>();
+
+  @override
+  State<LegalGuardApp> createState() => _LegalGuardAppState();
+}
+
+class _LegalGuardAppState extends State<LegalGuardApp> {
+  ThemeMode _themeMode = ThemeMode.system;
+
+  void changeTheme(ThemeMode themeMode) {
+    setState(() {
+      _themeMode = themeMode;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    const emeraldPrimary = Color(0xFF059669);
-    const stoneBackground = Color(0xFFF5F5F4);
-
     return MaterialApp(
       title: 'Legal Guard AI',
       debugShowCheckedModeBanner: false,
+      themeMode: _themeMode,
       theme: ThemeData(
         useMaterial3: true,
+        brightness: Brightness.light,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: emeraldPrimary,
-          background: stoneBackground,
+          seedColor: const Color(0xFF059669),
+          background: const Color(0xFFF5F5F4),
           surface: Colors.white,
+          brightness: Brightness.light,
         ),
-        scaffoldBackgroundColor: stoneBackground,
+        scaffoldBackgroundColor: const Color(0xFFF5F5F4),
         appBarTheme: const AppBarTheme(
-          backgroundColor: stoneBackground,
+          backgroundColor: Color(0xFFF5F5F4),
           elevation: 0,
           centerTitle: true,
-          titleTextStyle: TextStyle(
-            color: Colors.black87,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            letterSpacing: -0.5,
-          ),
-          iconTheme: IconThemeData(color: Colors.black87),
         ),
         cardTheme: CardThemeData(
           elevation: 0,
@@ -128,18 +137,35 @@ class LegalGuardApp extends StatelessWidget {
           ),
           color: Colors.white,
         ),
-        textTheme: const TextTheme(
-          headlineMedium: TextStyle(
-            fontWeight: FontWeight.w700,
-            color: Colors.black87,
-            letterSpacing: -0.5,
-          ),
-          titleLarge: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: Colors.black87,
-            letterSpacing: -0.5,
-          ),
+      ),
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF059669),
+          background: const Color(0xFF121212),
+          surface: const Color(0xFF1E1E1E),
+          brightness: Brightness.dark,
         ),
+        scaffoldBackgroundColor: const Color(0xFF121212),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF121212),
+          elevation: 0,
+          centerTitle: true,
+        ),
+        cardTheme: CardThemeData(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Colors.white10),
+          ),
+          color: const Color(0xFF1E1E1E),
+        ),
+        textTheme: Typography.material2021().englishLike.copyWith(
+          bodyMedium: const TextStyle(color: Colors.white70),
+          titleMedium: const TextStyle(color: Colors.white),
+        ).apply(bodyColor: Colors.white70, displayColor: Colors.white),
+        iconTheme: const IconThemeData(color: Colors.white70),
       ),
       home: const HomeScreen(),
     );
@@ -273,6 +299,21 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         actions: [
           IconButton(
+            icon: Icon(
+              Theme.of(context).brightness == Brightness.dark
+                  ? Icons.light_mode_outlined
+                  : Icons.dark_mode_outlined,
+            ),
+            tooltip: 'Toggle Theme',
+            onPressed: () {
+              final state = LegalGuardApp.of(context)!;
+              final newMode = Theme.of(context).brightness == Brightness.dark
+                  ? ThemeMode.light
+                  : ThemeMode.dark;
+              state.changeTheme(newMode);
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'About',
             onPressed: () {
@@ -288,7 +329,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             const Text(
               'Identify hidden risks in contracts instantly.',
-              style: TextStyle(fontSize: 16, color: Colors.black54),
+              style: TextStyle(fontSize: 16),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 32),
@@ -316,18 +357,18 @@ class _HomeScreenState extends State<HomeScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.redAccent.withOpacity(0.1),
+                  color: Theme.of(context).colorScheme.errorContainer,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
               ),
             Expanded(
               child: _isLoading
                   ? const HoverLensAnimation()
                   : _documentBytes != null
                       ? _buildPreview()
-                      : const Center(
-                          child: Icon(Icons.description_outlined, size: 64, color: Colors.black12),
+                      : Center(
+                          child: Icon(Icons.description_outlined, size: 64, color: Theme.of(context).disabledColor),
                         ),
             ),
             const SizedBox(height: 24),
@@ -351,9 +392,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildPreview() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).cardColor,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(color: Theme.of(context).dividerColor),
         boxShadow: [
           BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 4)),
         ],
@@ -377,7 +418,7 @@ class _HomeScreenState extends State<HomeScreen> {
             top: 8,
             right: 8,
             child: IconButton(
-              icon: const Icon(Icons.close, color: Colors.black54),
+              icon: const Icon(Icons.close),
               onPressed: () {
                 setState(() {
                   _documentBytes = null;
@@ -385,7 +426,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _mimeType = null;
                 });
               },
-              style: IconButton.styleFrom(backgroundColor: Colors.white),
+              style: IconButton.styleFrom(backgroundColor: Theme.of(context).cardColor),
             ),
           )
         ],
@@ -422,7 +463,7 @@ class AboutPage extends StatelessWidget {
                 ),
                 const Text(
                   'Version 1.0.0',
-                  style: TextStyle(fontSize: 16, color: Colors.black54),
+                  style: TextStyle(fontSize: 16, color: Colors.grey),
                 ),
                 const SizedBox(height: 24),
                 const Divider(),
@@ -547,8 +588,9 @@ class _ActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: Colors.white,
+      color: Theme.of(context).cardColor,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
@@ -556,7 +598,7 @@ class _ActionCard extends StatelessWidget {
         child: Container(
           height: 120,
           decoration: BoxDecoration(
-            border: Border.all(color: Colors.grey.shade200),
+            border: Border.all(color: isDark ? Colors.white10 : Colors.grey.shade200),
             borderRadius: BorderRadius.circular(16),
           ),
           child: Column(
@@ -564,7 +606,7 @@ class _ActionCard extends StatelessWidget {
             children: [
               Icon(icon, size: 32, color: const Color(0xFF059669)),
               const SizedBox(height: 12),
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
             ],
           ),
         ),
@@ -759,6 +801,7 @@ class ResultsScreen extends StatelessWidget {
     final highRisks = analysis.hiddenTricks.where((t) => t.severity.toLowerCase() == 'high').length;
     final mediumRisks = analysis.hiddenTricks.where((t) => t.severity.toLowerCase() == 'medium').length;
     final safeClauses = analysis.keyClauses.length;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Card(
       elevation: 4,
@@ -777,7 +820,7 @@ class ResultsScreen extends StatelessWidget {
                   child: CircularProgressIndicator(
                     value: score / 100,
                     strokeWidth: 8,
-                    backgroundColor: Colors.grey.shade200,
+                    backgroundColor: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
                     valueColor: AlwaysStoppedAnimation<Color>(color),
                   ),
                 ),
@@ -847,7 +890,7 @@ class ResultsScreen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            Text(analysis.summary, style: const TextStyle(fontSize: 16, height: 1.5)),
+            Text(analysis.summary, style: const TextStyle(fontSize: 16, height: 1.5, fontWeight: FontWeight.w400)),
           ],
         ),
       ),
@@ -921,7 +964,7 @@ class ResultsScreen extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.all(16.0),
-            child: Text(clause.content, style: const TextStyle(color: Colors.black87)),
+            child: Text(clause.content, style: TextStyle(color: Theme.of(context).textTheme.bodyMedium?.color)),
           ),
         ],
       ),
@@ -929,10 +972,12 @@ class ResultsScreen extends StatelessWidget {
   }
 
   Widget _buildActionPlan(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF1C1917), // Dark Stone
         borderRadius: BorderRadius.circular(16),
+        border: isDark ? Border.all(color: Colors.white24) : null,
       ),
       padding: const EdgeInsets.all(24),
       child: Column(
